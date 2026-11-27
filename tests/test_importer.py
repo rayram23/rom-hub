@@ -1051,6 +1051,42 @@ def test_an_already_complete_file_is_not_downloaded_again(tmp_path):
     assert dest.read_bytes() == body
 
 
+def test_a_body_that_ends_short_of_the_planned_size_raises(tmp_path):
+    """A chunked body has no Content-Length to fall short of, so ending
+    early looks like success to the transport. Archive.org's ZIP-member
+    view does this past ~1 GB; the planned size is the only witness."""
+    dest = tmp_path / "g.rvz"
+
+    def handler(request):
+        return httpx.Response(200, content=iter([b"x" * 600]))  # chunked
+
+    with HttpDownloader(
+        allowlist=["allowed.example"], transport=httpx.MockTransport(handler)
+    ) as downloader:
+        with pytest.raises(DownloadError, match="ended after 600 bytes.*expected 1000"):
+            downloader.download(
+                "https://allowed.example/g.rvz", dest, expected_size=1000
+            )
+
+    # Kept, so a retry against a server that honours Range can resume it.
+    assert dest.stat().st_size == 600
+
+
+def test_a_body_matching_the_planned_size_is_accepted(tmp_path):
+    body = b"y" * 1000
+    dest = tmp_path / "g.rvz"
+
+    def handler(request):
+        return httpx.Response(200, content=iter([body[:400], body[400:]]))
+
+    with HttpDownloader(
+        allowlist=["allowed.example"], transport=httpx.MockTransport(handler)
+    ) as downloader:
+        downloader.download("https://allowed.example/g.rvz", dest, expected_size=1000)
+
+    assert dest.read_bytes() == body
+
+
 def test_a_non_2xx_download_raises_download_error_naming_the_status(tmp_path):
     def handler(request):
         return httpx.Response(404, text="no such item")

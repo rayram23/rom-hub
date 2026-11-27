@@ -171,7 +171,9 @@ class HttpDownloader:
 
         `expected_size` (from `FetchFile.size_bytes`, when the plugin
         offered one) lets an already-complete file be recognised without
-        a request at all -- the cheapest possible resume.
+        a request at all -- the cheapest possible resume -- and is checked
+        again once the body ends: a download that stops short of it raises
+        `DownloadError` instead of returning a truncated file.
 
         `headers` (from `FetchFile.headers`, validated when the plan was
         re-established host-side) are extra request headers for this download. An opted-in policy drops
@@ -205,6 +207,19 @@ class HttpDownloader:
             ) from exc
         except httpx.HTTPError as exc:
             raise DownloadError(f"downloading {url!r} failed: {exc}") from exc
+        # A chunked body that ends early is indistinguishable from a complete
+        # one at the transport layer: there is no Content-Length to fall short
+        # of. Archive.org's view_archive.php streams ZIP members exactly that
+        # way and stops after roughly a gigabyte, so without this check a
+        # truncated ROM was handed on as finished. The partial stays on disk
+        # so a retry can resume it where the server allows Range.
+        if expected_size:
+            got = dest.stat().st_size
+            if got != expected_size:
+                raise DownloadError(
+                    f"downloading {url!r} ended after {got} bytes; the plan "
+                    f"expected {expected_size}"
+                )
         return dest
 
     def _check_budget(self, url: str, size: int) -> None:

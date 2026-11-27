@@ -74,14 +74,15 @@ def test_login_reuses_cookie_and_never_sends_it_to_unrelated_hosts(root):
         return httpx.Response(200)
     manager, client = _client(root, login, remote)
     with client:
-        for host in ("archive.org", "ia800408.us.archive.org", "ia600107.ca.archive.org"):
+        for host in ("archive.org", "ia800408.us.archive.org", "ia600107.ca.archive.org",
+                     "dn720200.ca.archive.org"):
             assert client.get(f"https://{host}/view_archive.php").status_code == 200
         for host in ("www.archive.org", "archive.org.attacker.test", "example.com"):
             assert client.get(f"https://{host}/download").status_code == 200
         assert client.get("http://archive.org/test").status_code == 200
     assert len(logins) == 1
     expected = "logged-in-user=account%40example.com; logged-in-sig=session"
-    assert [cookie for _, cookie in requests] == [expected] * 3 + [None] * 4
+    assert [cookie for _, cookie in requests] == [expected] * 4 + [None] * 4
 
 
 def test_cookie_expiry_renews_before_request(root):

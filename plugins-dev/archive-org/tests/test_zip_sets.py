@@ -201,6 +201,36 @@ class ZipSetTests(unittest.TestCase):
         results = FileSets(http, config).search("", "psx", 20)
         self.assertEqual([r.title for r in results], ["Game"])
 
+    def test_member_sizes_from_the_listing_reach_the_plan(self):
+        """view_archive.php streams members chunked and can stop early; the
+        listing's size cell is what lets the host notice a short download."""
+        archive = "Nintendo - GameCube (A-M).zip"
+        game = "Metal Gear Solid - The Twin Snakes (USA) (Disc 1).rvz"
+        http = FakeHTTP("retro-roms-best-set", archive, [])
+        original = http.get
+        def listing(url):
+            response = original(url)
+            if "/view_archive.php?archive=" in url:
+                # Verbatim shape of a live row: unclosed cells, size last.
+                response.text = (
+                    '<html><table><tr><td><a href="//archive.org/download/'
+                    'retro-roms-best-set/' + quote(archive) + '/' + quote(game) +
+                    '">' + game + '</a><td><td>2022-12-28 15:15'
+                    '<td id="size">1221636348</tr>'
+                    '<tr><td><a href="//archive.org/download/retro-roms-best-set/' +
+                    quote(archive) + '/Unsized.rvz">Unsized.rvz</a></tr>'
+                    '</table></html>')
+            return response
+        http.get = listing
+        config = {"file_sets": [f"retro-roms-best-set/{archive}:ngc"]}
+        results = FileSets(http, config).search("Metal Gear Solid", "ngc", 10)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].size_bytes, 1221636348)
+        plan = FileSets(http, config).plan(results[0])
+        self.assertEqual([f.size_bytes for f in plan.files], [1221636348])
+        unsized = FileSets(http, config).search("Unsized", "ngc", 10)
+        self.assertEqual([r.size_bytes for r in unsized], [None])
+
     def test_rejects_locked_listing_with_clear_error(self):
         http = FakeHTTP("set-one", "games.zip", ["Game.chd"])
         http.zip_status = 403

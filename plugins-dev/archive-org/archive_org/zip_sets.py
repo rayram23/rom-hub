@@ -28,10 +28,23 @@ class _MemberLinks(HTMLParser):
         self.prefix = f"/download/{item}/{archive}/"
         self.max_entries = max_entries
         self.members: list[str] = []
+        self.sizes: dict[str, int] = {}
         self._seen: set[str] = set()
+        # The listing row is `<a href=...>name</a><td><td>date<td id="size">N`.
+        # The size cell follows the link in the same row, so remember the
+        # row's member until the next <tr>.
+        self._row_member: str | None = None
+        self._in_size = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
-        if tag.lower() != "a":
+        tag = tag.lower()
+        if tag == "tr":
+            self._row_member, self._in_size = None, False
+            return
+        if tag == "td":
+            self._in_size = dict(attrs).get("id") == "size"
+            return
+        if tag != "a":
             return
         href = dict(attrs).get("href")
         if not href:
@@ -49,10 +62,22 @@ class _MemberLinks(HTMLParser):
             return
         self._seen.add(member)
         self.members.append(member)
+        self._row_member = member
         if len(self.members) > self.max_entries:
             raise ZipListingError(
                 f"Archive.org ZIP listing exceeds max_set_files={self.max_entries}"
             )
+
+
+    def handle_data(self, data: str):
+        if not (self._in_size and self._row_member):
+            return
+        text = data.strip()
+        if text.isdigit():
+            # The downloader checks the finished file against this: the
+            # member view streams chunked and can stop early with no error.
+            self.sizes.setdefault(self._row_member, int(text))
+            self._in_size = False
 
 
 def zip_members(http, listing_url: str, item: str, archive: str,
@@ -84,4 +109,6 @@ def zip_members(http, listing_url: str, item: str, archive: str,
             f"links for {item}/{archive}; authentication or ZIP View Contents "
             "support may be required"
         )
-    return [{"name": member} for member in parser.members]
+    return [{"name": member, **({"size": str(parser.sizes[member])}
+                                if member in parser.sizes else {})}
+            for member in parser.members]
